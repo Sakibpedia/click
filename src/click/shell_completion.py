@@ -513,6 +513,61 @@ class FishComplete(ShellComplete):
         return f"{item.type},{item.value}"
 
 
+def _split_powershell_arg_string(value: str) -> list[str]:
+    """Split a PowerShell command line into arguments.
+
+    Unlike POSIX shells, PowerShell treats ``\\`` as a literal character (it is
+    the Windows path separator). Single quotes group arguments and double a
+    single quote to escape it; a backtick escapes the next character.
+    """
+    result: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    i = 0
+
+    while i < len(value):
+        char = value[i]
+
+        if char == "`":
+            i += 1
+            if i < len(value):
+                current.append(value[i])
+            i += 1
+        elif quote == "'":
+            if char == "'":
+                if i + 1 < len(value) and value[i + 1] == "'":
+                    current.append("'")
+                    i += 2
+                else:
+                    quote = None
+                    i += 1
+            else:
+                current.append(char)
+                i += 1
+        elif quote == '"':
+            if char == '"':
+                quote = None
+            else:
+                current.append(char)
+            i += 1
+        elif char in ("'", '"'):
+            quote = char
+            i += 1
+        elif char.isspace():
+            if current:
+                result.append("".join(current))
+                current = []
+            i += 1
+        else:
+            current.append(char)
+            i += 1
+
+    if current:
+        result.append("".join(current))
+
+    return result
+
+
 class PowerShellComplete(ShellComplete):
     """Shell completion for PowerShell (Windows PowerShell 5.1+ and pwsh 7+).
 
@@ -522,8 +577,14 @@ class PowerShellComplete(ShellComplete):
     name: t.ClassVar[str] = "powershell"
     source_template: t.ClassVar[str] = _SOURCE_POWERSHELL
 
+    def source_vars(self) -> _SourceVarsDict:
+        vars = super().source_vars()
+        prog_name = str(vars["prog_name"]).replace("'", "''")
+        vars["prog_name"] = f"'{prog_name}'"
+        return vars
+
     def get_completion_args(self) -> tuple[list[str], str]:
-        cwords = split_arg_string(os.environ["COMP_WORDS"])
+        cwords = _split_powershell_arg_string(os.environ["COMP_WORDS"])
         cword = int(os.environ["COMP_CWORD"])
         args = cwords[1:cword]
 
